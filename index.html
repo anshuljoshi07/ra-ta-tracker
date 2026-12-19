@@ -120,6 +120,7 @@ const $=i=>document.getElementById(i);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ST=['Not contacted','Draft ready','Drafted in Outlook','Sent','Followed up','Replied','Meeting','Offer','Declined','Closed'];
 const ACTIVE=['Sent','Followed up'];
+const GD='Draft ready|Drafted in Outlook',GR='Replied|Meeting';
 const SIG="\n\nBest regards,\nAnshul Joshi\nMaster of Computer Science, Siebel School of Computing and Data Science, UIUC\nanshulj2@illinois.edu | +1 217 402 1046";
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const addDays=(s,n)=>{const [y,m,d]=s.split('-').map(Number);const t=new Date(y,m-1,d+n);return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')};
@@ -176,12 +177,12 @@ function opts(sel,label,vals,cur){sel.innerHTML=`<option value="">${esc(label)}<
 function stats(){
   const A=all(),c={};A.forEach(t=>c[status(t)]=(c[status(t)]||0)+1);
   const due=A.filter(isDue).length,sent=A.filter(t=>st(t).sent).length;
-  const items=[['All targets',A.length,'',''],['Drafts ready',(c['Draft ready']||0)+(c['Drafted in Outlook']||0),'s','Draft ready'],['Sent',sent,'s','Sent'],['Replied',(c['Replied']||0)+(c['Meeting']||0),'s','Replied'],['Offers',c['Offer']||0,'s','Offer'],['Follow-ups due',due,'u','']];
+  const items=[['All targets',A.length,'',''],['Drafts ready',(c['Draft ready']||0)+(c['Drafted in Outlook']||0),'s',GD],['Sent',sent,'s','Sent'],['Replied',(c['Replied']||0)+(c['Meeting']||0),'s',GR],['Offers',c['Offer']||0,'s','Offer'],['Follow-ups due',due,'u','']];
   $('stats').innerHTML=items.map(([l,n,k,v])=>`<button data-k="${k}" data-v="${esc(v)}" class="${k==='u'?'due':''}"><b>${n}</b><span>${esc(l)}</span></button>`).join('');
 }
 function rows(){
   const q=F.q.toLowerCase();
-  let A=all().filter(t=>(!F.s||status(t)===F.s)&&(!F.t||t.type===F.t)&&(!F.c||t.chance===F.c)&&(!F.d||t.draft)&&(!F.u||isDue(t))&&
+  let A=all().filter(t=>(!F.s||F.s.split('|').includes(status(t)))&&(!F.t||t.type===F.t)&&(!F.c||t.chance===F.c)&&(!F.d||t.draft)&&(!F.u||isDue(t))&&
     (!q||[t.name,t.dept,t.courses,t.email,t.type,st(t).notes].join(' ').toLowerCase().includes(q)));
   const k=F.so;
   A.sort((a,b)=>k==='name'?a.name.localeCompare(b.name):k==='upd'?String(st(b).upd||'').localeCompare(String(st(a).upd||'')):
@@ -255,7 +256,7 @@ ${s.custom?`<section><button id="del">Remove this added target</button></section
 }
 function addForm(){
   const d=$('dl');openId=null;d.innerHTML=`<div class="dh"><h2>Add target</h2><button id="cx">Close</button></div><form class="db" id="af"><div class="g2">
-<label class="f"><span>Name</span><input id="an" required></label><label class="f"><span>Department / unit</span><input id="ad"></label>
+<label class="f"><span>Name</span><input id="an" required pattern=".*\\S.*" title="Enter a name"></label><label class="f"><span>Department / unit</span><input id="ad"></label>
 <label class="f"><span>Type</span><select id="aty"><option>TA/Grader</option><option>RA</option><option>Developer / RA</option><option>Application</option><option>Other</option></select></label>
 <label class="f"><span>Email</span><input id="ae" type="email"></label><label class="f"><span>Course(s)</span><input id="ac"></label><label class="f"><span>Link (https://)</span><input id="au"></label></div>
 <div class="row"><button class="p">Add</button></div></form>`;
@@ -368,8 +369,12 @@ function applySync(txt){
     const t=idx[e],id=t.id,c={...(S[id]||{})},before=status(t);
     const sent=L.filter(x=>x.k==='SENT').sort((a,b)=>a.dt.localeCompare(b.dt));
     const rep=L.filter(x=>x.k==='REPLY').sort((a,b)=>a.dt.localeCompare(b.dt));
-    if(sent.length||rep.length)c.thread=sent.map(x=>({d:x.dt,s:x.subj,who:'me'})).concat(rep.map(x=>({d:x.dt,s:x.subj,who:'them'}))).sort((a,b)=>a.d.localeCompare(b.d));
-    if(sent.length){c.sent=sent[0].dt;c.sentSubj=sent[0].subj||c.sentSubj;c.fu=sent.slice(1).map(x=>x.dt);
+    if(sent.length||rep.length){/* add to the thread from earlier syncs instead of replacing it */
+      const th=[...(c.thread||[])],seen=new Set(th.map(x=>x.who+'|'+x.d+'|'+x.s));
+      sent.map(x=>({d:x.dt,s:x.subj,who:'me'})).concat(rep.map(x=>({d:x.dt,s:x.subj,who:'them'}))).forEach(x=>{const k=x.who+'|'+x.d+'|'+x.s;if(!seen.has(k)){seen.add(k);th.push(x)}});
+      c.thread=th.sort((a,b)=>a.d.localeCompare(b.d))}
+    if(sent.length){const mine=c.thread.filter(x=>x.who==='me'),ds=[...new Set(mine.map(x=>x.d))];
+      c.sent=ds[0];c.sentSubj=mine[0].s||c.sentSubj;c.fu=ds.slice(1);
       if(!LOCK.includes(before)&&before!=='Replied')c.status=c.fu.length?'Followed up':'Sent'}
     if(rep.length){c.reply=rep[rep.length-1];if(!LOCK.includes(before))c.status='Replied'}
     if(L.some(x=>x.k==='DRAFTED')&&['Not contacted','Draft ready'].includes(before)&&!sent.length)c.status='Drafted in Outlook';
@@ -404,6 +409,7 @@ addEventListener('claude:export',e=>e.detail.setRows('#tb',rows().map(t=>({Rank:
 async function start(){
   try{const D=await loadData();T=D.targets;RES=D.resume||RES}catch(e){setSync('Could not load data.json: '+(e.message||e));return}
   opts($('fs'),'All statuses',ST,'');
+  $('fs').insertAdjacentHTML('beforeend',`<option value="${GD}">Drafts (ready or in Outlook)</option><option value="${GR}">Replied or meeting</option>`);
   opts($('ft'),'All types',[...new Set(T.map(t=>t.type))].sort(),'');
   opts($('fc'),'All chances',['Very likely','Good','Possible','Long shot','Very unlikely','Developer fit'].filter(c=>T.some(t=>t.chance===c)),'');
   S=loadLocal();render();setSync('Saved in this browser. Checking for your Claude account…');
